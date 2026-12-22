@@ -20,6 +20,8 @@ npm run check
 
 Load the repository root through `chrome://extensions` with Developer mode enabled. Open a new tab to exercise the extension in its real browser context.
 
+For a quick look without installing, run `python3 -m http.server 8768` in the repository root and open `http://127.0.0.1:8768/newtab.html`. This preview has no Chrome Sync.
+
 Before submitting a pull request, run the complete release gate:
 
 ```sh
@@ -34,8 +36,8 @@ This checks JavaScript syntax, the extension manifest, localization parity, bund
 - Update all four locale catalogs when interface copy changes.
 - Preserve keyboard behavior, visible focus, reduced motion, forced colors, and text contrast.
 - Keep configuration changes backward-compatible through `normalizeConfig()`.
-- Do not hand-edit `dist/meridian`; run `npm run build` after changing runtime source.
-- Keep generated release artifacts limited to the current version.
+- Do not commit `dist`; `npm run build` generates it, and CI builds the release ZIP.
+- Put configuration changes in `core.js` as pure functions with tests; `newtab.js` applies them.
 - Update relevant documentation when a user-facing or architectural contract changes.
 
 ## Reporting bugs

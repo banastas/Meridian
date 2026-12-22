@@ -228,6 +228,7 @@ test("tabs reloading after another tab's save never write storage themselves", a
   const local = createArea(), sync = syncArea();
   const now = clock();
   const writerTab = createConfigStore({ local, sync, now, syncDelayMs: 60_000 });
+  await writerTab.setMode(makeConfig({ zones: 2 }), 'sync');
   const config = makeConfig({ zones: 4, storageMode: 'sync' });
   await writerTab.save(config); // saved locally; this tab owns the pending sync write
 
@@ -253,4 +254,85 @@ test('storage change events from this page are ignored, others are not', () => {
   assert.equal(store.isExternalChange({ [CONFIG_STORAGE_KEY]: { newValue: {} } }), true, 'older versions write without a writer');
   assert.equal(store.isExternalChange({ [STORAGE_MODE_KEY]: { newValue: 'sync' } }), true);
   assert.equal(store.isExternalChange({ unrelated: { newValue: 1 } }), false);
+  assert.equal(store.isExternalChange({ [`${SYNC_PRESET_KEY_PREFIX}3`]: { newValue: {} } }), true, 'a late preset completes the record');
+  assert.equal(store.isExternalChange({ [`${SYNC_PRESET_KEY_PREFIX}3`]: { oldValue: {} } }), false, 'removing stale presets needs no reload');
+});
+
+test('an edit wins even when another device has a clock running ahead', async () => {
+  const sync = syncArea(), fastLocal = createArea(), slowLocal = createArea();
+  let time = 1_000_000;
+  const fast = () => createConfigStore({ local: fastLocal, sync, now: () => time + 3_600_000, syncDelayMs: 60_000 });
+  const slow = createConfigStore({ local: slowLocal, sync, now: () => time, syncDelayMs: 60_000 });
+  await fast().setMode(makeConfig({ zones: 2 }), 'sync');
+  await slow.load();
+  time += 60_000;
+  const edited = makeConfig({ zones: 4, storageMode: 'sync' });
+  await slow.save(edited); await slow.flush();
+
+  const reopened = fast();
+  assert.deepEqual((await reopened.load()).config.zones, edited.zones);
+  await reopened.flush();
+  assert.deepEqual(normalizeConfig(deserializeSyncConfig(await sync.get(null))).zones, edited.zones);
+});
+
+test('a pending edit never overwrites a newer change from another device', async () => {
+  const sync = syncArea(), now = clock();
+  const here = createConfigStore({ local: createArea(), sync, now, syncDelayMs: 60_000 });
+  const there = createConfigStore({ local: createArea(), sync, now, syncDelayMs: 60_000 });
+  await here.save(makeConfig({ zones: 3, storageMode: 'sync' }));
+  const newer = makeConfig({ zones: 5, storageMode: 'sync' });
+  await there.save(newer); await there.flush();
+
+  assert.deepEqual((await here.load({ repair: false })).config.zones, newer.zones);
+  await here.flush();
+  assert.deepEqual(normalizeConfig(deserializeSyncConfig(await sync.get(null))).zones, newer.zones);
+});
+
+test('leaving sync on one device stops the others from uploading again', async () => {
+  const sync = syncArea(), now = clock(), otherLocal = createArea();
+  const config = makeConfig({ zones: 4 });
+  const leaving = createConfigStore({ local: createArea(), sync, now });
+  await leaving.setMode(config, 'sync');
+  const other = createConfigStore({ local: otherLocal, sync, now, syncDelayMs: 60_000 });
+  await other.load();
+  await leaving.setMode(config, 'local');
+
+  const result = await other.load({ repair: false });
+  assert.equal(result.syncRemoved, true);
+  assert.equal(result.config.storageMode, 'local');
+  assert.deepEqual(result.config.zones, config.zones, 'the clocks stay on the other device');
+  await other.save(result.config); await other.flush();
+  assert.deepEqual(syncedItemKeys(sync), []);
+  assert.equal((await other.load()).syncRemoved, undefined, 'the change is reported once');
+});
+
+test('a sync read error does not turn sync off', async () => {
+  const local = createArea(), sync = syncArea();
+  const store = createConfigStore({ local, sync, now: clock() });
+  await store.setMode(makeConfig(), 'sync');
+  sync.get = async () => { throw new Error('unavailable'); };
+  const result = await store.load();
+  assert.equal(result.syncRemoved, undefined);
+  assert.equal(result.config.storageMode, 'sync');
+});
+
+test('a synced record with presets still arriving is not adopted or overwritten', async () => {
+  const sync = syncArea(), now = clock(), local = createArea();
+  const original = makeConfig({ zones: MAX_TIMEZONES, citiesPerZone: 3, presets: MAX_PRESETS });
+  const writer = createConfigStore({ local: createArea(), sync, now, syncDelayMs: 60_000 });
+  await writer.setMode(original, 'sync');
+  const reader = createConfigStore({ local, sync, now, syncDelayMs: 60_000 });
+  await reader.load();
+  const changed = normalizeConfig({ ...original, storageMode: 'sync', use24h: true });
+  await writer.save(changed); await writer.flush();
+
+  const lateKey = `${SYNC_PRESET_KEY_PREFIX}7`, late = sync.data.get(lateKey);
+  sync.data.delete(lateKey);
+  assert.equal((await reader.load()).config.presets.length, MAX_PRESETS, 'the complete local copy is kept');
+  await assert.rejects(reader.setMode(original, 'sync'), /not finished arriving/);
+  const fresh = await createConfigStore({ local: createArea(), sync, now }).load();
+  assert.deepEqual(fresh.config.zones, original.zones, 'a fresh install still shows the clocks');
+
+  sync.data.set(lateKey, late);
+  assert.deepEqual((await reader.load()).config, changed);
 });

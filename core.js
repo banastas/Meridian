@@ -27,19 +27,10 @@ export const DEFAULT_TIMEZONES = [
 
 export const MIN_COLUMN_WIDTH = 150;
 export const MAX_TIMEZONES = 10;
+export const MAX_CITIES_PER_TIMEZONE = 3;
 export const MAX_PRESETS = 12;
 export const CONFIG_SCHEMA_VERSION = 2;
 export const DEFAULT_WORKING_HOURS = Object.freeze({ enabled: true, start: 9 * 60, end: 17 * 60 });
-export const DEFAULT_PREFERENCES = Object.freeze({
-  use24h: false,
-  showSeconds: false,
-  infoDensity: 'standard',
-  visualTheme: 'clock',
-  atmosphericMotion: true,
-  availabilityEnabled: false,
-  storageMode: 'local',
-});
-
 const offsetFormatterCache = new Map();
 const dateFormatterCache = new Map();
 const timeFormatterCache = new Map();
@@ -190,18 +181,11 @@ export function getSkyLight(paletteHour) {
   };
 }
 
-function linearChannel(value) {
-  const channel = value / 255;
-  return channel <= 0.04045
-    ? channel / 12.92
-    : ((channel + 0.055) / 1.055) ** 2.4;
-}
-
 export function getRelativeLuminance(color) {
   return (
-    0.2126 * linearChannel(color[0]) +
-    0.7152 * linearChannel(color[1]) +
-    0.0722 * linearChannel(color[2])
+    0.2126 * toLinear(color[0]) +
+    0.7152 * toLinear(color[1]) +
+    0.0722 * toLinear(color[2])
   );
 }
 
@@ -286,14 +270,6 @@ export function sortZonesByUtcOffset(zones, date = new Date()) {
 
 export function addZoneByUtcOffset(zones, zone, date = new Date()) {
   return sortZonesByUtcOffset([...zones, zone], date);
-}
-
-export function isDaylightSavingTime(timeZone, date = new Date()) {
-  const year = date.getFullYear();
-  const januaryOffset = getOffsetMinutes(timeZone, new Date(year, 0, 1, 12));
-  const julyOffset = getOffsetMinutes(timeZone, new Date(year, 6, 1, 12));
-  if (januaryOffset === julyOffset) return false;
-  return getOffsetMinutes(timeZone, date) !== Math.min(januaryOffset, julyOffset);
 }
 
 export function getNextOffsetTransition(timeZone, date = new Date(), horizonDays = 30) {
@@ -568,11 +544,6 @@ export function getSolarPaletteHour(timeZone, coordinates, date = new Date()) {
   return normalizeHours(getSolarAdjustedHour(localHour, getSolarTimes(timeZone, coordinates, date)));
 }
 
-export function getSolarGradientColors(timeZone, coordinates, date = new Date()) {
-  const normalizedMinutes = Math.round(getSolarPaletteHour(timeZone, coordinates, date) * 60) % 1440;
-  return getGradientColors(Math.floor(normalizedMinutes / 60), normalizedMinutes % 60);
-}
-
 function normalizeCityName(value) {
   return String(value)
     .normalize('NFD')
@@ -822,7 +793,7 @@ function normalizeZones(value) {
       .map(zone => {
         const cities = zone.cities
           .filter(city => city && typeof city.city === 'string' && typeof city.country === 'string')
-          .slice(0, 3)
+          .slice(0, MAX_CITIES_PER_TIMEZONE)
           .map(city => ({ city: city.city, country: city.country }));
         return { tz: zone.tz, workingHours: normalizeWorkingHours(zone.workingHours, cities[0]?.country), cities };
       })
@@ -843,7 +814,7 @@ function repairHomeZone(home, zones) {
   }
   if (!homeZone.cities.some(city => city.city === home.city && city.country === home.country)) {
     homeZone.cities.unshift({ city: home.city, country: home.country });
-    homeZone.cities = homeZone.cities.slice(0, 3);
+    homeZone.cities = homeZone.cities.slice(0, MAX_CITIES_PER_TIMEZONE);
   }
   return zones;
 }
@@ -863,6 +834,41 @@ export function createPresetSnapshot(config) {
     atmosphericMotion: config.atmosphericMotion,
     availabilityEnabled: config.availabilityEnabled,
   };
+}
+
+// Adds a city to its timezone's column, creating the column if needed. Returns
+// new zones and a status: 'added', or 'duplicate', 'cityLimit', or 'zoneLimit'
+// with the zones unchanged. A home city is listed first.
+export function placeCity(zones, { city, country, tz }, { home = false, date = new Date() } = {}) {
+  const existing = zones.find(zone => zone.tz === tz);
+  if (!existing) {
+    if (zones.length >= MAX_TIMEZONES) return { zones, status: 'zoneLimit' };
+    const zone = { tz, cities: [{ city, country }], workingHours: { ...DEFAULT_WORKING_HOURS } };
+    return { zones: addZoneByUtcOffset(zones, zone, date), status: 'added' };
+  }
+  if (existing.cities.some(item => item.city === city && item.country === country)) return { zones, status: 'duplicate' };
+  if (existing.cities.length >= MAX_CITIES_PER_TIMEZONE) return { zones, status: 'cityLimit' };
+  const cities = home ? [{ city, country }, ...existing.cities] : [...existing.cities, { city, country }];
+  return { zones: zones.map(zone => (zone === existing ? { ...zone, cities } : zone)), status: 'added' };
+}
+
+// Catalog cities that can still join a timezone's column.
+export function getGroupableCities(cities, zone) {
+  if (!zone || zone.cities.length >= MAX_CITIES_PER_TIMEZONE) return [];
+  return cities.filter(({ city, country, tz }) => tz === zone.tz &&
+    !zone.cities.some(item => item.city === city && item.country === country));
+}
+
+// Whether the clocks and preferences on screen still match a saved preset.
+export function matchesPreset(config, preset) {
+  return JSON.stringify(createPresetSnapshot(config)) === JSON.stringify(createPresetSnapshot(preset));
+}
+
+// Brings back the clocks and preferences of an earlier configuration. Presets
+// and the storage mode come from the current one unless overridden, so undoing
+// a change of clocks never discards presets.
+export function restoreConfig(previous, { presets, storageMode }) {
+  return normalizeConfig({ ...previous, presets, storageMode });
 }
 
 export function createBackup(config, date = new Date()) {
@@ -968,11 +974,22 @@ export function serializeSyncConfig(config, meta = {}) {
   return items;
 }
 
+function getSyncPresetCount(stored) {
+  return Math.min(Math.max(Number.parseInt(stored?.presetCount, 10) || 0, 0), MAX_PRESETS);
+}
+
+// False while preset items named by the main record have not arrived.
+function isSyncConfigComplete(items) {
+  const stored = items?.[CONFIG_STORAGE_KEY];
+  if (!stored || Array.isArray(stored.presets)) return true;
+  return getSyncPresetKeys().slice(0, getSyncPresetCount(stored)).every(key => items[key]);
+}
+
 export function deserializeSyncConfig(items) {
   const stored = items?.[CONFIG_STORAGE_KEY];
   if (!stored || typeof stored !== 'object') return null;
   if (Array.isArray(stored.presets)) return stored;
-  const count = Math.min(Math.max(Number.parseInt(stored.presetCount, 10) || 0, 0), MAX_PRESETS);
+  const count = getSyncPresetCount(stored);
   const presets = [];
   for (let index = 0; index < count; index++) {
     const preset = items[`${SYNC_PRESET_KEY_PREFIX}${index}`];
@@ -1009,8 +1026,19 @@ export function createConfigStore({
   let pendingSync = null;
   let syncTimer = null;
   let syncPresetKeys = null;
+  let lastUpdatedAt = 0;
 
-  const stamp = () => ({ updatedAt: now(), writer: writerId });
+  // A save is always stamped later than every record this page has seen, so a
+  // device whose clock runs behind still produces the newest record.
+  const observe = raw => {
+    const updatedAt = Number(raw?.updatedAt) || 0;
+    lastUpdatedAt = Math.max(lastUpdatedAt, updatedAt);
+    return updatedAt;
+  };
+  const stamp = () => {
+    lastUpdatedAt = Math.max(now(), lastUpdatedAt + 1);
+    return { updatedAt: lastUpdatedAt, writer: writerId };
+  };
 
   async function writeLocal(config, meta) {
     await local.set({ [CONFIG_STORAGE_KEY]: { ...config, ...meta }, [STORAGE_MODE_KEY]: config.storageMode });
@@ -1028,7 +1056,7 @@ export function createConfigStore({
   async function readSync() {
     const items = (await sync.get(null)) || {};
     syncPresetKeys = Object.keys(items).filter(key => key.startsWith(SYNC_PRESET_KEY_PREFIX));
-    return deserializeSyncConfig(items);
+    return { raw: deserializeSyncConfig(items), complete: isSyncConfigComplete(items) };
   }
 
   function cancelPendingSync() {
@@ -1073,16 +1101,32 @@ export function createConfigStore({
     const stored = (await local.get([CONFIG_STORAGE_KEY, STORAGE_MODE_KEY])) || {};
     const localRaw = stored[CONFIG_STORAGE_KEY] || null;
     const mode = stored[STORAGE_MODE_KEY] || localRaw?.storageMode || 'local';
+    const localUpdatedAt = observe(localRaw);
 
     // A fresh install also checks sync: a synced record means this profile
     // already chose Chrome Sync on another device.
     if (sync && (mode === 'sync' || !localRaw)) {
-      let syncRaw = null;
-      try { syncRaw = await readSync(); } catch (error) { onSyncError(error); }
-      const synced = syncRaw && normalizeConfig({ ...syncRaw, storageMode: 'sync' });
-      if (synced?.home) {
-        const localUpdatedAt = Number(localRaw?.updatedAt) || 0;
-        const syncUpdatedAt = Number(syncRaw.updatedAt) || 0;
+      let remote = null;
+      try { remote = await readSync(); } catch (error) { onSyncError(error); }
+
+      // Another device switched to local-only, which removes the synced record.
+      // Keep these clocks here, and stop syncing so they are not uploaded again.
+      if (mode === 'sync' && localRaw && remote && !remote.raw) {
+        cancelPendingSync();
+        const config = normalizeConfig({ ...localRaw, storageMode: 'local' });
+        await writeLocal(config, { updatedAt: localUpdatedAt, writer: writerId });
+        return { config, adopted: false, syncRemoved: true };
+      }
+
+      const synced = remote?.raw && normalizeConfig({ ...remote.raw, storageMode: 'sync' });
+      if (synced?.home && !remote.complete) {
+        // Some presets have not arrived. Keep the local copy until they do; a
+        // fresh install shows what is there without saving it.
+        if (!localRaw) return { config: synced, adopted: true };
+      } else if (synced?.home) {
+        const syncUpdatedAt = observe(remote.raw);
+        // An unsent edit older than the synced record must not replace it.
+        if (pendingSync && syncUpdatedAt > pendingSync.meta.updatedAt) cancelPendingSync();
         if (mode === 'sync' && localRaw && localUpdatedAt > syncUpdatedAt) {
           // This device has edits that never reached sync (closed tab, quota).
           const config = normalizeConfig({ ...localRaw, storageMode: 'sync' });
@@ -1105,7 +1149,9 @@ export function createConfigStore({
   async function setMode(value, mode) {
     const previous = normalizeConfig(value);
     if (mode === 'sync' && sync) {
-      const remoteRaw = await readSync();
+      const { raw: remoteRaw, complete } = await readSync();
+      if (!complete) throw new Error('Synced presets have not finished arriving.');
+      observe(remoteRaw);
       const remote = remoteRaw && normalizeConfig({ ...remoteRaw, storageMode: 'sync', onboardingComplete: true });
       const adopted = Boolean(remote?.home);
       const config = normalizeConfig(adopted
@@ -1129,7 +1175,10 @@ export function createConfigStore({
   function isExternalChange(changes) {
     const change = changes?.[CONFIG_STORAGE_KEY];
     if (change) return change.newValue?.writer !== writerId;
-    return Boolean(changes && STORAGE_MODE_KEY in changes);
+    if (!changes) return false;
+    // Presets that arrive after the main record complete it.
+    return STORAGE_MODE_KEY in changes ||
+      Object.keys(changes).some(key => key.startsWith(SYNC_PRESET_KEY_PREFIX) && changes[key].newValue);
   }
 
   return { load, save, flush, setMode, isExternalChange, writerId };

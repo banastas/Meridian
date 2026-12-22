@@ -8,7 +8,7 @@ The built-in image generation prompt and reference details are saved in [github-
 
 ## Store artwork
 
-Release artwork for Meridian 1.3.0:
+Release artwork for Meridian 1.3.1:
 
 | Asset | Dimensions | Format |
 | --- | ---: | --- |

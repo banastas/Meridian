@@ -21,7 +21,7 @@ import {
   getOffsetMinutes,
   getRepresentativeCity,
   getSolarAdjustedHour,
-  getSolarGradientColors,
+  getSolarPaletteHour,
   getSolarTimes,
   getSmoothGradientStops,
   getSkyLight,
@@ -262,10 +262,8 @@ test('solar calculations respond to latitude, longitude, and season without a ne
   assert.ok(summer.sunrise < 6 && summer.sunset > 21, JSON.stringify(summer));
   assert.ok(winter.sunrise > 8 && winter.sunset < 18, JSON.stringify(winter));
   assert.ok(getSolarAdjustedHour(summer.sunrise, summer) >= 4.99);
-  assert.notDeepEqual(
-    getSolarGradientColors('Europe/Paris', paris, new Date('2026-06-21T03:30:00Z')),
-    getGradientColors(5, 30),
-  );
+  const solarHour = getSolarPaletteHour('Europe/Paris', paris, new Date('2026-06-21T03:30:00Z'));
+  assert.ok(Math.abs(solarHour - 5.5) > 0.1, 'the solar theme differs from the 5:30 clock palette');
 });
 
 test('versioned configuration normalizes schedules, presets, privacy, and limits', () => {
@@ -418,6 +416,7 @@ test('solar palette stays in daylight when a summer sunset falls after midnight'
   }
   // 13:00 in a Reykjavik midsummer renders daylight, not the dusk palette.
   assert.equal(getZonedDateParts('Atlantic/Reykjavik', midsummer).hour, 13);
-  const { top, bottom } = getSolarGradientColors('Atlantic/Reykjavik', reykjavik, midsummer);
+  const hour = getSolarPaletteHour('Atlantic/Reykjavik', reykjavik, midsummer);
+  const { top, bottom } = getGradientColors(Math.floor(hour), (hour % 1) * 60);
   assert.equal(getTextColor(top, bottom), 'rgb(0, 0, 0)', 'midday palette is light enough for dark text');
 });

@@ -7,7 +7,6 @@ import {
   MAX_PRESETS,
   MAX_TIMEZONES,
   PLANNER_RANGE_MINUTES,
-  addZoneByUtcOffset,
   areZonesAvailable,
   calculateLayoutWidth,
   calculateTimeFontSize,
@@ -21,6 +20,7 @@ import {
   formatUtcOffset,
   getDayStarts,
   getGradientColors,
+  getGroupableCities,
   getLocalMinuteOfDay,
   getNextOffsetTransition,
   getOffsetMinutes,
@@ -35,13 +35,16 @@ import {
   getZonedDateParts,
   isZoneAvailableAt,
   lerpColorRound,
+  matchesPreset,
   normalizeConfig,
   parseBackup,
+  placeCity,
   prefers24HourClock,
   resolveLocale,
+  restoreConfig,
   searchEntries,
   sortZonesByUtcOffset,
-} from './core.js?v=1.3.0';
+} from './core.js?v=1.3.1';
 
 // Localization
 let browserLocale = 'en';
@@ -53,7 +56,7 @@ let cityLocalization = {};
 let countryDisplayNames = null;
 const timezoneSearchCache = new Map();
 const timezoneNameFormatterCache = new Map();
-const ASSET_VERSION = '1.3.0';
+const ASSET_VERSION = '1.3.1';
 
 function hasChromeI18n() {
   return location.protocol === 'chrome-extension:' && typeof chrome !== 'undefined' && chrome.i18n?.getMessage;
@@ -545,7 +548,7 @@ function createEditControls(zone, index) {
       { icon: 'move-left', label: t('moveLeft'), disabled: position === 0, run: () => moveZone(zone.tz, -1, '[data-action="more"]') },
       { icon: 'move-right', label: t('moveRight'), disabled: position === config.zones.length - 1, run: () => moveZone(zone.tz, 1, '[data-action="more"]') },
       ...(isHome ? [] : [{ icon: 'home', label: t('setAsHome'), run: () => setHome(zone.cities[0].city, zone.cities[0].country, zone.tz, true) }]),
-      { icon: 'group', label: t('groupCity'), run: () => openSearch('group', more, zone.tz) },
+      ...(getGroupableCities(cities, getLiveZone(zone.tz)).length ? [{ icon: 'group', label: t('groupCity'), run: () => openSearch('group', more, zone.tz) }] : []),
       ...(isHome ? [] : [{ separator: true }, { icon: 'remove', label: t('removeNamedTimezone', cityNames), danger: true, run: () => removeZone(zone.tz) }]),
     ], 'above');
   });
@@ -1161,22 +1164,13 @@ function jumpToTime(date) {
 }
 
 // Zone management
+function showPlacementLimit(status) { showToast(t(status === 'cityLimit' ? 'maxCitiesPerTimezone' : 'maxTimezones')); }
+
 function addZone(city, country, timeZone) {
-  const existing = config.zones.find(zone => zone.tz === timeZone);
-  if (existing) {
-    if (existing.cities.some(item => item.city === city && item.country === country)) {
-      showToast(t('alreadyOnTimezone', getLocalizedCityName({ city, country }))); return false;
-    }
-    if (existing.cities.length >= 3) { showToast(t('maxCitiesPerTimezone')); return false; }
-    existing.cities.push({ city, country });
-  } else {
-    if (config.zones.length >= MAX_TIMEZONES) { showToast(t('maxTimezones')); return false; }
-    config.zones = addZoneByUtcOffset(config.zones, {
-      tz: timeZone,
-      cities: [{ city, country }],
-      workingHours: { ...DEFAULT_WORKING_HOURS },
-    });
-  }
+  const { zones, status } = placeCity(config.zones, { city, country, tz: timeZone });
+  if (status === 'duplicate') { showToast(t('alreadyOnTimezone', getLocalizedCityName({ city, country }))); return false; }
+  if (status !== 'added') { showPlacementLimit(status); return false; }
+  config.zones = zones;
   saveConfig(); renderColumns({ animate: true }); highlightColumn(timeZone); return true;
 }
 
@@ -1231,11 +1225,9 @@ function rememberRemoved(zone) {
 }
 
 function setHome(city, country, timeZone, announce = false) {
-  const existing = config.zones.find(zone => zone.tz === timeZone);
-  if (!existing && config.zones.length >= MAX_TIMEZONES) { showToast(t('maxTimezones')); return false; }
-  config.home = { city, country, tz: timeZone };
-  if (!existing) config.zones = addZoneByUtcOffset(config.zones, { tz: timeZone, cities: [{ city, country }], workingHours: { ...DEFAULT_WORKING_HOURS } });
-  else if (!existing.cities.some(item => item.city === city && item.country === country)) existing.cities.unshift({ city, country });
+  const { zones, status } = placeCity(config.zones, { city, country, tz: timeZone }, { home: true });
+  if (status === 'cityLimit' || status === 'zoneLimit') { showPlacementLimit(status); return false; }
+  config.home = { city, country, tz: timeZone }; config.zones = zones;
   saveConfig(); renderColumns({ animate: announce });
   if (announce) { showToast(t('homeChanged', getLocalizedCityName({ city, country }))); focusColumn(timeZone, '[data-action="more"]'); highlightColumn(timeZone); }
   return true;
@@ -1335,7 +1327,7 @@ async function changeStorageMode(mode) {
     if (result.adopted) {
       showToast(t('syncAdopted'), {
         label: t('keepThisDevice'),
-        run: () => { config = { ...result.previous, storageMode: 'sync' }; saveConfig(); store.flush(); renderColumns(); },
+        run: () => { config = restoreConfig(result.previous, config); saveConfig(); store.flush(); renderColumns(); },
       });
     } else showToast(t(config.storageMode === 'sync' ? 'syncEnabled' : 'localStorageEnabled'));
   } catch (error) {
@@ -1351,14 +1343,15 @@ let externalReloadTimer = null;
 function scheduleExternalReload() {
   clearTimeout(externalReloadTimer);
   externalReloadTimer = setTimeout(async () => {
-    let next;
-    try { ({ config: next } = await store.load({ repair: false })); } catch { return; }
+    let next, syncRemoved;
+    try { ({ config: next, syncRemoved } = await store.load({ repair: false })); } catch { return; }
     if (!next.home || !next.onboardingComplete || JSON.stringify(next) === JSON.stringify(config)) return;
     config = next;
     if (!$firstRunModal.classList.contains('hidden')) {
       $firstRunModal.classList.add('hidden'); setPageInert(false); startTimer();
     }
     renderColumns(); syncSettingsControls();
+    if (syncRemoved) showToast(t('syncRemoved'));
   }, 150);
 }
 
@@ -1384,7 +1377,7 @@ function renderPresets() {
 function renderPresetSwitcher() {
   $presetSwitcher.classList.toggle('hidden', !config.presets.length);
   const active = config.presets.find(preset => preset.id === config.activePresetId);
-  $presetSwitcherName.textContent = active ? active.name : t('currentClocks');
+  $presetSwitcherName.textContent = !active ? t('currentClocks') : matchesPreset(config, active) ? active.name : t('presetEdited', active.name);
 }
 
 function openPresetMenu() {
@@ -1393,7 +1386,7 @@ function openPresetMenu() {
   openMenu($presetMenu, $presetSwitcherBtn, [
     ...config.presets.map((preset, index) => ({
       label: preset.name, checked: preset.id === config.activePresetId, hint: index < 9 ? String(index + 1) : '',
-      run: () => { if (preset.id !== config.activePresetId) activatePreset(preset.id); $presetSwitcherBtn.focus(); },
+      run: () => { choosePreset(preset); $presetSwitcherBtn.focus(); },
     })),
     { separator: true },
     { label: t('managePresets'), run: () => { openSettings(); $presetName.focus(); } },
@@ -1414,6 +1407,11 @@ function savePreset() {
   saveConfig(); renderPresets(); showToast(t('presetSaved', name));
 }
 
+// Choosing the active preset again reloads it once its clocks have been edited.
+function choosePreset(preset) {
+  if (preset.id !== config.activePresetId || !matchesPreset(config, preset)) activatePreset(preset.id);
+}
+
 // Loading a preset replaces the clocks on screen, so Undo restores them.
 function activatePreset(id) {
   if (!id) { config.activePresetId = null; saveConfig(); renderPresets(); return; }
@@ -1425,7 +1423,7 @@ function activatePreset(id) {
   showToast(t('presetLoaded', preset.name), {
     label: t('undo'),
     run: () => {
-      config = normalizeConfig({ ...previous, presets: config.presets, storageMode: config.storageMode });
+      config = restoreConfig(previous, config);
       saveConfig(); renderColumns({ animate: true }); syncSettingsControls();
     },
   });
@@ -1459,8 +1457,17 @@ function exportBackup() {
 async function importBackup(file) {
   try {
     const payload = JSON.parse(await file.text());
+    const previous = config;
     config = parseBackup(payload, { storageMode: config.storageMode });
-    saveConfig(); renderColumns(); syncSettingsControls(); closeSettings(); showToast(t('backupImported'));
+    saveConfig(); renderColumns(); closeSettings();
+    // A backup replaces presets too, so Undo brings those back with the clocks.
+    showToast(t('backupImported'), {
+      label: t('undo'),
+      run: () => {
+        config = restoreConfig(previous, { presets: previous.presets, storageMode: config.storageMode });
+        saveConfig(); renderColumns({ animate: true });
+      },
+    });
   } catch { showToast(t('invalidBackup')); }
 }
 
@@ -1517,9 +1524,10 @@ function warmSearchIndex() {
   idle(step);
 }
 
-function searchCities(query) {
+// `allowed` limits the search to some catalog cities before results are capped.
+function searchCities(query, allowed = null) {
   while (searchIndex.length < cities.length) indexNextCity();
-  return searchEntries(searchIndex, query);
+  return searchEntries(allowed ? searchIndex.filter(entry => allowed.includes(entry.item)) : searchIndex, query);
 }
 
 function createSkyDot(timeZone, date = new Date(), className = 'sky-dot') {
@@ -1627,6 +1635,7 @@ function openSearch(mode = 'add', returnFocus = document.activeElement, targetTi
 
 function showSearchSuggestions() {
   if (searchMode === 'add' || searchMode === 'onboarding') renderSearchResults(getSearchSuggestions(), $searchResults, selectSearchResult);
+  else if (searchMode === 'group') renderSearchResults(getGroupableCities(cities, getLiveZone(searchTargetTimeZone)), $searchResults, selectSearchResult);
   else { clearSearchResults($searchResults); $searchInput.ariaExpanded = 'false'; }
 }
 
@@ -1717,8 +1726,9 @@ function showFirstRun() {
   } else {
     const message = document.createElement('p'); message.className = 'detected-message'; message.textContent = t('detectedSearchPrompt', systemTimeZone); $homeDetected.append(message);
   }
-  setTimeout(() => $homeSearch.focus(), 80);
   warmSearchIndex();
+  // Setup closed after choosing a home resumes at the second step.
+  if (config.home) showGoalStep(); else setTimeout(() => $homeSearch.focus(), 80);
 }
 
 // Planner, editing, settings
@@ -1847,7 +1857,8 @@ $dashboard.addEventListener('scroll', () => {
 
 $searchInput.addEventListener('input', () => {
   if (!$searchInput.value.trim()) { showSearchSuggestions(); return; }
-  const results = searchCities($searchInput.value).filter(city => searchMode !== 'group' || city.tz === searchTargetTimeZone);
+  const allowed = searchMode === 'group' ? getGroupableCities(cities, getLiveZone(searchTargetTimeZone)) : null;
+  const results = searchCities($searchInput.value, allowed);
   renderSearchResults(results, $searchResults, selectSearchResult);
 });
 
@@ -1922,8 +1933,7 @@ document.addEventListener('keydown', event => {
   else if (event.key === ',') { event.preventDefault(); $settingsPanel.classList.contains('hidden') ? openSettings() : closeSettings(); }
   else if (/^[1-9]$/.test(event.key) && config.presets[Number(event.key) - 1]) {
     event.preventDefault();
-    const preset = config.presets[Number(event.key) - 1];
-    if (preset.id !== config.activePresetId) activatePreset(preset.id);
+    choosePreset(config.presets[Number(event.key) - 1]);
   } else if (event.key === '*') launchShootingStar();
 });
 
@@ -1988,12 +1998,12 @@ addEventListener('pagehide', () => { store.flush(); });
 
 async function init() {
   await loadMessages(); applyLocalizedStaticText(); await loadData();
-  const { adopted } = await loadConfig();
+  const { adopted, syncRemoved } = await loadConfig();
   // A fresh install starts with the browser locale's usual clock format.
   if (!config.home) config.use24h = prefers24HourClock(browserLocale);
   syncSettingsControls();
   if (!config.home || !config.onboardingComplete) showFirstRun();
-  else { renderColumns(); startTimer(); if (adopted) showToast(t('syncAdopted')); }
+  else { renderColumns(); startTimer(); if (adopted) showToast(t('syncAdopted')); else if (syncRemoved) showToast(t('syncRemoved')); }
   scheduleShootingStar();
 }
 

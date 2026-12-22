@@ -59,10 +59,6 @@
     "message": "Elige tu zona horaria local para empezar.",
     "description": "Meridian product interface text."
   },
-  "removeTimezone": {
-    "message": "Quitar zona horaria",
-    "description": "Meridian product interface text."
-  },
   "removeNamedTimezone": {
     "message": "Quitar la zona horaria de $CITY$",
     "description": "Meridian product interface text.",
@@ -116,10 +112,6 @@
         "content": "$1"
       }
     }
-  },
-  "dstBadge": {
-    "message": "HV",
-    "description": "Meridian product interface text."
   },
   "timeTravel": {
     "message": "Viaje en el tiempo (T)",
@@ -337,10 +329,6 @@
     "message": "Fin de la jornada",
     "description": "Meridian product interface text."
   },
-  "hoursShort": {
-    "message": "Horario",
-    "description": "Meridian product interface text."
-  },
   "sameAsHome": {
     "message": "Igual que en casa",
     "description": "Meridian product interface text."
@@ -458,6 +446,15 @@
       }
     }
   },
+  "presetEdited": {
+    "message": "$NAME$ (editado)",
+    "description": "Preset name shown once its clocks or preferences differ from the saved preset.",
+    "placeholders": {
+      "name": {
+        "content": "$1"
+      }
+    }
+  },
   "presetDeleted": {
     "message": "Se eliminó $NAME$",
     "description": "Meridian product interface text.",
@@ -482,10 +479,6 @@
   "groupCity": {
     "message": "Agregar otra ciudad a esta zona horaria",
     "description": "Accessible label for grouping a city with a timezone."
-  },
-  "groupCityShort": {
-    "message": "+ ciudad",
-    "description": "Compact edit-mode button for grouping a city."
   },
   "addCityToTimezone": {
     "message": "Agregar una ciudad en $TIMEZONE$",
@@ -516,6 +509,10 @@
   "keepThisDevice": {
     "message": "Usar los de este dispositivo",
     "description": "Toast action that replaces the synced clocks with this device's clocks."
+  },
+  "syncRemoved": {
+    "message": "La sincronización se desactivó en otro dispositivo. Tus relojes ahora se guardan solo en este.",
+    "description": "Toast shown when another device switched to local-only storage, which removes the synced clocks."
   },
   "syncSaveFailed": {
     "message": "Chrome Sync no pudo guardar el último cambio. Se guardó en este dispositivo.",
