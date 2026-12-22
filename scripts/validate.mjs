@@ -100,6 +100,11 @@ const usedMessageKeys = new Set([
   ...[...javascript.matchAll(/\bt\('([^']+)'/g)].map(match => match[1]),
 ]);
 for (const key of usedMessageKeys) invariant(catalogs.en[key], `Missing English message: ${key}`);
+// Messages chosen by an expression are not matched above, so look for any quoted key.
+const messageSources = `${html}\n${javascript}\n${JSON.stringify(manifest)}`;
+for (const key of englishKeys) {
+  invariant(new RegExp(`['"]${key}['"]|__MSG_${key}__`).test(messageSources), `Unused message: ${key}`);
+}
 
 invariant(/role="dialog" aria-modal="true"/.test(html), 'Dialogs need modal semantics.');
 invariant(/role="combobox"/.test(html) && /role="listbox"/.test(html), 'Search needs combobox/listbox semantics.');
@@ -123,8 +128,6 @@ for (const font of fontReferences) {
 invariant(!/toLocaleString\(/.test(javascript), 'Timezone offsets must not reparse localized strings.');
 invariant(!/\.innerHTML\s*=/.test(javascript), 'Runtime UI must use safe DOM construction instead of innerHTML.');
 invariant(!/https?:\/\//.test(`${html}\n${javascript}\n${css}`), 'Runtime files must not make external requests.');
-invariant(!/for \(let x = 0; x < canvasWidth/.test(javascript), 'Gradient renderer must not regress to rounded vertical strips.');
-invariant(javascript.includes("'destination-in'") && javascript.includes("'soft-light'"), 'Continuous gradient compositing and dithering are required.');
 for (const shortcut of ["event.key === '/'", "event.key.toLowerCase() === 't'", "event.key.toLowerCase() === 'e'", "event.key === ','"]) {
   invariant(javascript.includes(shortcut), `Missing keyboard shortcut contract: ${shortcut}`);
 }

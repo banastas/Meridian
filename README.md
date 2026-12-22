@@ -23,7 +23,7 @@ Meridian is a private, offline-first Chrome extension that displays world clocks
 
 ## Privacy
 
-Meridian requests one permission: `storage`. Local-only storage is the default. Optional Chrome Sync uses the browser's signed-in storage: turning it on uses clocks already synced from your other browsers, a new install picks them up automatically, and switching back to local-only removes Meridian's synced configuration. Importing a backup never changes where settings are stored.
+Meridian requests one permission: `storage`. Local-only storage is the default. Optional Chrome Sync uses the browser's signed-in storage: turning it on uses clocks already synced from your other browsers, a new install picks them up automatically, and switching back to local-only removes Meridian's synced configuration, and your other browsers keep their clocks and become local-only too. Importing a backup never changes where settings are stored.
 
 The extension has no analytics, tracking, advertising, application server, location permission, or runtime network requests. Fonts, city data, translations, and time-zone coordinates are bundled with the extension.
 
@@ -49,7 +49,7 @@ npm run validate:dist    # compare the package and ZIP byte-for-byte with source
 npm run verify           # run the complete local release gate
 ```
 
-`npm run build` removes obsolete versioned ZIPs before creating `dist/meridian-<version>.zip`. The ZIP places `manifest.json` at its root and is ready for Chrome Web Store upload. CI repeats the full release gate and fails when committed release artifacts are stale.
+`npm run build` removes obsolete versioned ZIPs before creating `dist/meridian-<version>.zip`. The ZIP places `manifest.json` at its root and is ready for Chrome Web Store upload. `dist` is not committed: CI repeats the full release gate on every push and keeps the ZIP as a build artifact, and pushing a `v<version>` tag publishes it as a GitHub release.
 
 ### Project map
 

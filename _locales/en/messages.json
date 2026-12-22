@@ -59,10 +59,6 @@
     "message": "Select your home timezone to get started.",
     "description": "First-run modal body copy."
   },
-  "removeTimezone": {
-    "message": "Remove timezone",
-    "description": "Tooltip for removing a timezone column."
-  },
   "removeNamedTimezone": {
     "message": "Remove $CITY$ timezone",
     "description": "Accessible label for removing a timezone column.",
@@ -116,10 +112,6 @@
         "content": "$1"
       }
     }
-  },
-  "dstBadge": {
-    "message": "DST",
-    "description": "Short daylight saving time badge."
   },
   "timeTravel": {
     "message": "Time travel (T)",
@@ -337,10 +329,6 @@
     "message": "Working day ends",
     "description": "Meridian product interface text."
   },
-  "hoursShort": {
-    "message": "Hours",
-    "description": "Meridian product interface text."
-  },
   "sameAsHome": {
     "message": "Same as home",
     "description": "Meridian product interface text."
@@ -458,6 +446,15 @@
       }
     }
   },
+  "presetEdited": {
+    "message": "$NAME$ (edited)",
+    "description": "Preset name shown once its clocks or preferences differ from the saved preset.",
+    "placeholders": {
+      "name": {
+        "content": "$1"
+      }
+    }
+  },
   "presetDeleted": {
     "message": "Deleted $NAME$",
     "description": "Meridian product interface text.",
@@ -482,10 +479,6 @@
   "groupCity": {
     "message": "Add another city to this timezone",
     "description": "Accessible label for grouping a city with a timezone."
-  },
-  "groupCityShort": {
-    "message": "+ city",
-    "description": "Compact edit-mode button for grouping a city."
   },
   "addCityToTimezone": {
     "message": "Add a city in $TIMEZONE$",
@@ -516,6 +509,10 @@
   "keepThisDevice": {
     "message": "Keep this device's",
     "description": "Toast action that replaces the synced clocks with this device's clocks."
+  },
+  "syncRemoved": {
+    "message": "Sync was turned off on another device. Your clocks are now stored only on this one.",
+    "description": "Toast shown when another device switched to local-only storage, which removes the synced clocks."
   },
   "syncSaveFailed": {
     "message": "Chrome Sync couldn't save the latest change. It's saved on this device.",

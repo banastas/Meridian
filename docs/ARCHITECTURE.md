@@ -22,9 +22,10 @@ Local-only is the default. Installed extension pages use `chrome.storage.local`;
 
 - Every save writes the full configuration to local storage immediately. In sync mode the same configuration is written to sync after a one-second debounce, which keeps rapid edits within Chrome's write-rate quotas; pending writes flush when the tab is hidden or closed.
 - Sync allows 8,192 bytes per item. Configurations that fit keep the original single `meridian_config` item; larger ones store each preset as `meridian_preset_<n>` beside it and remove stale preset items.
-- Each record carries `updatedAt` and a per-page `writer` ID. On load, a local copy newer than sync (an edit that never reached sync) wins and is re-queued.
-- Enabling sync adopts a configuration already synced from another device instead of overwriting it, keeps presets from both, and offers a toast action to use this device's clocks instead. A fresh install with a synced record adopts it and skips onboarding.
-- Switching back to local-only saves locally and then removes all of Meridian's sync items.
+- Each record carries `updatedAt` and a per-page `writer` ID. On load, a local copy newer than sync (an edit that never reached sync) wins and is re-queued. Every save is stamped later than any record the page has seen, so a device clock that runs behind cannot make an edit look old, and a pending write is dropped when a newer synced record is adopted.
+- A split record whose preset items have not all arrived is not adopted over a local copy; the late items trigger another reload.
+- Enabling sync adopts a configuration already synced from another device instead of overwriting it, keeps presets from both, and offers a toast action to use this device's clocks instead, still with both sets of presets. A fresh install with a synced record adopts it and skips onboarding.
+- Switching back to local-only saves locally and then removes all of Meridian's sync items. Other devices that find the record gone keep their clocks and become local-only, so nothing is uploaded again.
 - `chrome.storage.onChanged` (or the `storage` event in previews) reloads configuration written by other tabs or devices, ignoring the page's own writes, so a stale tab never saves its old copy over newer changes.
 
 Ordinary HTTP previews use origin-scoped `localStorage`, never a browser-provided Chrome shim.
@@ -70,8 +71,8 @@ Fonts ship as WOFF2 converted losslessly from the Google Fonts TTFs by `fonts/do
 - Context details are available on both hover and focus.
 - Reduced motion and forced colors are first-class style modes.
 - All interface keys must exist in English, Spanish, Latin American Spanish, and French; dates and country names use the browser's regional locale (`resolveLocale()` keeps `en-GB` day-month dates), and a fresh install starts with that locale's usual 12- or 24-hour clock.
-- Gradient text is selected by measured WCAG contrast, not a guessed time-of-day rule.
+- Clock text is black or white by measured WCAG contrast with the middle of its column's gradient. Neighboring skies and the glow can shift the painted background away from that color, so small text also has a soft contrasting halo.
 
 ## Release gate
 
-`npm run verify` validates JavaScript syntax, manifest permissions, catalog parity, runtime privacy, offline coordinate completeness, accessibility primitives, DST edge cases, gradient contrast, all regression tests, packaged-file equality, and a deterministic root-correct Chrome Web Store ZIP. The build removes obsolete versioned ZIPs so `dist` retains only the current release. CI rebuilds the package and fails if committed artifacts differ.
+`npm run verify` validates JavaScript syntax, manifest permissions, catalog parity, runtime privacy, offline coordinate completeness, accessibility primitives, DST edge cases, gradient contrast, all regression tests, packaged-file equality, and a deterministic root-correct Chrome Web Store ZIP. The build removes obsolete versioned ZIPs so `dist` retains only the current release. `dist` is generated, not committed: CI uploads the ZIP from every run, and `.github/workflows/release.yml` publishes it when a `v<version>` tag is pushed.
